@@ -949,6 +949,7 @@ class VanTrip(TenantScopedModel):
     closed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                                   related_name="+")
     cash_handed = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
+    vehicle_plate = models.CharField(max_length=30, blank=True)
     notes = models.CharField(max_length=255, blank=True)
 
     class Meta:
@@ -961,6 +962,8 @@ class VanTripLoad(models.Model):
     product = models.ForeignKey("inventory.Product", on_delete=models.PROTECT, related_name="+")
     loaded = models.DecimalField(max_digits=12, decimal_places=3)
     returned = models.DecimalField(max_digits=12, decimal_places=3, null=True, blank=True)
+    LOSS_REASONS = [("spoilage", "Spoilage"), ("damage", "Damaged"), ("missing", "Unexplained shortage"), ("other", "Other")]
+    loss_reason = models.CharField(max_length=12, choices=LOSS_REASONS, blank=True)
 
     class Meta:
         unique_together = ("trip", "product")
@@ -969,6 +972,9 @@ class VanTripLoad(models.Model):
 class VanTripSale(models.Model):
     trip = models.ForeignKey(VanTrip, on_delete=models.CASCADE, related_name="sales")
     invoice = models.OneToOneField("sales.SalesInvoice", on_delete=models.CASCADE, related_name="van_sale")
+    receiver_name = models.CharField(max_length=150, blank=True)
+    delivery_signature = models.TextField(blank=True, editable=False)
+    delivered_at = models.DateTimeField(null=True, blank=True)
     paid_now = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     method = models.CharField(max_length=10, default="cash")
     created_at = models.DateTimeField(auto_now_add=True)

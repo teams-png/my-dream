@@ -311,13 +311,15 @@ def load_suggestion(trip, last=3):
     return sorted(out, key=lambda r: r["product"].name)
 
 
-def close(*, trip, user, returned, cash_handed):
+def close(*, trip, user, returned, cash_handed, loss_reasons=None):
     """Evening settlement. returned: {product_id: pieces back}. Stock missing from the van is written off;
     the cash handed over is kept against what the driver collected in cash less what was spent."""
     _open(trip)
     cash_handed = Decimal(cash_handed if cash_handed not in (None, "") else -1)
     if cash_handed < 0:
         raise ValidationError(_("Enter the cash the driver handed over."))
+    from .produce import enabled
+    is_produce = enabled(trip.company)
     rows = stock(trip)
     with transaction.atomic():
         for row in rows:
@@ -326,11 +328,15 @@ def close(*, trip, user, returned, cash_handed):
                 raise ValidationError(_("%(name)s: returned must be between 0 and %(left)s.")
                                       % {"name": row["product"].name, "left": f"{row['left'].normalize():f}"})
             missing = row["left"] - back
+            reason = (loss_reasons or {}).get(row["product"].id, "missing") if missing and is_produce else ""
+            if reason and reason not in dict(VanTripLoad.LOSS_REASONS):
+                raise ValidationError(_("Choose a valid loss reason."))
             if missing:
                 record_stock_movement(company=trip.company, product=row["product"], warehouse=trip.warehouse,
-                                      quantity=-missing, reason="adjustment", reference=f"VAN-{trip.id} short")
+                                      quantity=-missing, reason="adjustment", reference=f"VAN-{trip.id} {reason or 'short'}")
             row["load"].returned = back
-            row["load"].save(update_fields=["returned"])
+            row["load"].loss_reason = reason
+            row["load"].save(update_fields=["returned", "loss_reason"])
         trip.status, trip.closed_at, trip.closed_by, trip.cash_handed = "closed", timezone.now(), user, cash_handed
         if not trip.started_at:
             trip.started_at = trip.closed_at

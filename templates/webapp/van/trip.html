@@ -8,7 +8,7 @@
   <div class="vn-top">
     <div class="grow" style="min-width:0"><h2 class="vn-title">{{ trip.route.name|default:_("Extra trip") }}</h2>
     <span class="vn-pill {{ trip.status }}">{{ trip.get_status_display }}</span>
-    <span class="vn-muted">{{ trip.date|date:"D, d M Y" }} · {{ trip.driver.get_full_name|default:trip.driver.username }}{% if trip.warehouse %} · {{ trip.warehouse.name }}{% endif %}</span></div>
+    <span class="vn-muted">{{ trip.date|date:"D, d M Y" }} · {{ trip.driver.get_full_name|default:trip.driver.username }}{% if trip.warehouse %} · {{ trip.warehouse.name }}{% endif %}{% if trip.vehicle_plate %} · {{ trip.vehicle_plate }}{% endif %}</span></div>
     {% if trip.status != "closed" %}<a class="btn" href="{% url 'webapp:van_app' trip.id %}">📱 {% translate "Driver app (works offline)" %}</a>{% endif %}
     <a class="btn btn-secondary" href="{% url 'webapp:van_home' %}{% if manager %}?date={{ trip.date|date:'Y-m-d' }}{% endif %}">← {% translate "All trips" %}</a>
     {% if trip.status == "loading" %}<form method="post" action="{% url 'webapp:van_trip_action' trip.id %}" style="margin:0">{% csrf_token %}<input type="hidden" name="action" value="start"><button class="btn">▶ {% translate "Start trip" %}</button></form>{% endif %}
@@ -66,7 +66,7 @@
       {% if sales or collections %}
       <div class="vn-box"><h3>{% translate "Today's bills & collections" %}</h3><div class="vn-wrap"><table class="vn-t">
         <tr><th>{% translate "Shop" %}</th><th>{% translate "Bill" %}</th><th class="n">{% translate "Total" %}</th><th class="n">{% translate "Paid now" %}</th><th class="n">{% translate "Credit" %}</th></tr>
-        {% for s in sales %}<tr><td>{{ s.invoice.customer.name }}</td><td><a href="{% url 'webapp:invoice_share' s.invoice.id %}">{{ s.invoice.invoice_number }}</a></td>
+        {% for s in sales %}<tr><td>{{ s.invoice.customer.name }}</td><td><a href="{% url 'webapp:invoice_share' s.invoice.id %}">{{ s.invoice.invoice_number }}</a>{% if produce %}<br><a href="{% url 'webapp:van_delivery_proof' trip.id s.id %}">{% if s.delivered_at %}{% translate "Signed delivery note" %}{% else %}{% translate "Delivery note / signature" %}{% endif %}</a>{% endif %}</td>
           <td class="n">{{ s.invoice.total|floatformat:2 }}</td><td class="n">{{ s.paid_now|floatformat:2 }}{% if s.paid_now and s.method != "cash" %} <small class="vn-muted">{% translate "bank" %}</small>{% endif %}</td>
           <td class="n">{{ s.credit|floatformat:2 }}</td></tr>{% endfor %}
         {% for c in collections %}<tr><td>{{ c.customer.name }}</td><td>💰 {% translate "Old dues" %}{% if c.receipts %} <small class="vn-muted">({{ c.receipts }})</small>{% endif %}</td><td class="n">—</td><td class="n">{{ c.amount|floatformat:2 }}{% if c.method != "cash" %} <small class="vn-muted">{% translate "bank" %}</small>{% endif %}</td><td class="n">—</td></tr>{% endfor %}
@@ -95,7 +95,7 @@
         {% if stock %}<div class="vn-wrap"><table class="vn-t">
           <tr><th>{% translate "Item" %}</th><th class="n">{% translate "Loaded" %}</th><th class="n">{% translate "Sold" %}</th><th class="n">{% translate "Left" %}</th>{% if trip.status == "closed" %}<th class="n">{% translate "Returned" %}</th>{% endif %}</tr>
           {% for r in stock %}<tr><td>{{ r.product.name }}</td><td class="n">{{ r.loaded|floatformat:"-3" }}</td><td class="n">{{ r.sold|floatformat:"-3" }}</td><td class="n"><b>{{ r.left|floatformat:"-3" }}</b></td>
-            {% if trip.status == "closed" %}<td class="n">{{ r.returned|floatformat:"-3" }}{% if r.short %} <small style="color:#b91c1c">−{{ r.short|floatformat:"-3" }}</small>{% endif %}</td>{% endif %}</tr>{% endfor %}
+            {% if trip.status == "closed" %}<td class="n">{{ r.returned|floatformat:"-3" }}{% if r.short %} <small style="color:#b91c1c">−{{ r.short|floatformat:"-3" }}{% if r.load.loss_reason %} · {{ r.load.get_loss_reason_display }}{% endif %}</small>{% endif %}</td>{% endif %}</tr>{% endfor %}
         </table></div>
         {% else %}<p class="vn-muted">{% translate "Nothing loaded. Without a load list the driver can bill any item." %}</p>{% endif %}
         {% if manager and trip.status != "closed" %}
@@ -114,7 +114,7 @@
         <h3>🌙 {% translate "Evening settlement" %}</h3>
         <input type="hidden" name="action" value="close">
         {% for r in stock %}<label>{{ r.product.name }} · {% translate "came back" %} <small class="vn-muted">({% translate "should be" %} {{ r.left|floatformat:"-3" }})</small>
-          <input type="number" name="returned_{{ r.product.id }}" value="{{ r.left|stringformat:'s' }}" step="any" min="0" max="{{ r.left|stringformat:'s' }}"></label>{% endfor %}
+          <input type="number" name="returned_{{ r.product.id }}" value="{{ r.left|stringformat:'s' }}" step="any" min="0" max="{{ r.left|stringformat:'s' }}"></label>{% if produce %}<label>{% translate "Reason if stock is short" %}<select name="loss_{{ r.product.id }}"><option value="missing">{% translate "Unexplained shortage" %}</option><option value="spoilage">{% translate "Spoilage" %}</option><option value="damage">{% translate "Damaged" %}</option><option value="other">{% translate "Other" %}</option></select></label>{% endif %}{% endfor %}
         <label>{% translate "Cash handed over" %} <small class="vn-muted">({% translate "should be" %} {{ money.expected_cash|floatformat:2 }})</small>
           <input type="number" name="cash_handed" value="{{ money.expected_cash|stringformat:'.2f' }}" step="0.01" min="0" required></label>
         <p class="vn-muted">{% translate "Stock that did not come back is written off from the branch. A cash difference is shown in the driver report." %}</p>

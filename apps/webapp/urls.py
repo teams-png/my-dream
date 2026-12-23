@@ -546,6 +546,7 @@ urlpatterns = [
     path("van/trips/<int:trip_id>/", van_views.van_trip, name="van_trip"),
     path("van/trips/<int:trip_id>/action/", van_views.van_trip_action, name="van_trip_action"),
     path("van/trips/<int:trip_id>/bill/", van_views.van_sell, name="van_sell"),
+    path("van/trips/<int:trip_id>/delivery/<int:sale_id>/", van_views.van_delivery_proof, name="van_delivery_proof"),
     path("van/trips/<int:trip_id>/app/", van_app_views.van_app, name="van_app"),
     path("van/trips/<int:trip_id>/sync/", van_app_views.van_sync, name="van_sync"),
     path("van/lines/", van_views.van_routes, name="van_routes"),

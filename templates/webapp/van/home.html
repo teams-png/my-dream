@@ -14,6 +14,13 @@
     <a class="btn btn-secondary" href="{% url 'webapp:van_routes' %}">🗺️ {% translate "Lines & shops" %}</a>
     <a class="btn btn-secondary" href="{% url 'webapp:van_report' %}?start={{ day|date:'Y-m-d' }}">📊 {% translate "Driver report" %}</a>
   </div>
+  {% if produce %}<div class="vn-top">
+    <a class="btn btn-secondary" href="{% url 'webapp:pricing' %}">{% translate "Daily / customer prices" %}</a>
+    <a class="btn btn-secondary" href="{% url 'webapp:stock_adjust' %}">{% translate "Stock adjustment / wastage" %}</a>
+    <a class="btn btn-secondary" href="{% url 'webapp:sales_order_list' %}">{% translate "Customer orders" %}</a>
+    <a class="btn btn-secondary" href="{% url 'webapp:cheque_list' %}">{% translate "Post-dated cheques" %}</a>
+    <a class="btn btn-secondary" href="{% url 'webapp:acc_pl' %}">{% translate "Profit & loss" %}</a>
+  </div>{% endif %}
   {% if waiting %}
   <div class="vn-box"><h3>{% translate "Lines running today" %}</h3>
     {% for route in waiting %}
@@ -23,6 +30,7 @@
       <select name="driver" aria-label="{% translate 'Driver' %}">{% for d in drivers %}<option value="{{ d.id }}" {% if d.id == route.driver_id %}selected{% endif %}>{{ d.get_full_name|default:d.username }}</option>{% endfor %}</select>
       {% if warehouses|length > 1 %}<select name="warehouse" aria-label="{% translate 'Branch' %}">{% for w in warehouses %}<option value="{{ w.id }}">{{ w.name }}</option>{% endfor %}</select>{% endif %}
       <label class="vn-muted" style="display:flex;gap:4px;align-items:center;margin:0"><input type="checkbox" name="copy_load" value="1" checked style="width:auto">{% translate "Same load as last time" %}</label>
+      {% if produce %}<input name="vehicle_plate" maxlength="30" placeholder="{% translate "Vehicle plate / fleet no." %}" aria-label="{% translate "Vehicle plate / fleet no." %}">{% endif %}
       <button class="btn">{% translate "Open trip" %}</button>
     </form>
     {% endfor %}
@@ -36,7 +44,7 @@
     <tr><th>{% translate "Line" %}</th><th>{% translate "Driver" %}</th><th>{% translate "Status" %}</th><th class="n">{% translate "Bills" %}</th><th class="n">{% translate "Sales" %}</th><th class="n">{% translate "Credit given" %}</th><th class="n">{% translate "Collected" %}</th><th class="n">{% translate "Cash to hand over" %}</th></tr>
     {% for r in rows %}<tr>
       <td><a href="{% if manager %}{% url 'webapp:van_trip' r.trip.id %}{% else %}{% url 'webapp:van_app' r.trip.id %}{% endif %}"><b>{{ r.trip.route.name|default:_("Extra trip") }}</b></a>{% if not manager %}<br><small class="vn-muted">{{ r.trip.date|date:"D, d M" }}</small>{% endif %}</td>
-      <td>{{ r.trip.driver.get_full_name|default:r.trip.driver.username }}</td>
+      <td>{{ r.trip.driver.get_full_name|default:r.trip.driver.username }}{% if r.trip.vehicle_plate %}<br><small>{{ r.trip.vehicle_plate }}</small>{% endif %}</td>
       <td><span class="vn-pill {{ r.trip.status }}">{{ r.trip.get_status_display }}</span></td>
       <td class="n">{{ r.money.bills }}</td><td class="n">{{ r.money.sales|floatformat:2 }}</td><td class="n">{{ r.money.credit|floatformat:2 }}</td>
       <td class="n">{{ r.money.collected|floatformat:2 }}</td><td class="n"><b>{{ r.money.expected_cash|floatformat:2 }}</b></td>
@@ -52,6 +60,7 @@
     <label>{% translate "Line" %}<select name="route"><option value="">—</option>{% for r in routes %}<option value="{{ r.id }}">{{ r.name }}</option>{% endfor %}</select></label>
     <label>{% translate "Driver" %}<select name="driver">{% for d in drivers %}<option value="{{ d.id }}">{{ d.get_full_name|default:d.username }}</option>{% endfor %}</select></label>
     {% if warehouses|length > 1 %}<label>{% translate "Branch" %}<select name="warehouse">{% for w in warehouses %}<option value="{{ w.id }}">{{ w.name }}</option>{% endfor %}</select></label>{% endif %}
+    {% if produce %}<label>{% translate "Vehicle plate / fleet no." %}<input name="vehicle_plate" maxlength="30"></label>{% endif %}
     <button class="btn">{% translate "Open trip" %}</button>
   </form>
   {% if not routes %}<p class="vn-muted">{% translate "Tip: add your lines and their shops first, then each day's trip opens with one tap." %} <a href="{% url 'webapp:van_routes' %}">{% translate "Lines & shops" %} →</a></p>{% endif %}

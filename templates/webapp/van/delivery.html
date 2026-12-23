@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% load i18n %}
+{% block title %}{% translate "Delivery note" %} · {{ invoice.invoice_number }}{% endblock %}
+{% block heading %}{% translate "Delivery note" %}{% endblock %}
+{% block content %}
+{% include "webapp/van/_style.html" %}
+<style>
+.delivery-sign { width:100%;max-width:600px;aspect-ratio:3/1;border:1px solid #94a3b8;border-radius:8px;background:white;touch-action:none;display:block }
+@media print { .delivery-actions {display:none!important} .delivery-sign {border:none} }
+</style>
+<div class="vn">
+  <div class="vn-top delivery-actions"><a class="btn btn-secondary" href="{% url 'webapp:van_trip' trip.id %}">← {% translate "Trip" %}</a><button type="button" class="btn btn-secondary" onclick="window.print()">{% translate "Print delivery note" %}</button></div>
+  <div class="vn-box">
+    <h2>{{ trip.company.name }}</h2>
+    <h3>{% translate "Delivery note" %} · {{ invoice.invoice_number }}</h3>
+    <p>{{ invoice.date|date:"d M Y" }} · {{ trip.vehicle_plate }} · {{ trip.driver.get_full_name|default:trip.driver.username }}</p>
+    <p><b>{{ invoice.customer.name }}</b>{% if invoice.customer.address %}<br>{{ invoice.customer.address }}{% endif %}{% if invoice.customer.phone %}<br>{{ invoice.customer.phone }}{% endif %}</p>
+    {% if invoice.status == "void" %}<p>{% translate "Void invoice" %}</p>{% endif %}
+    <div class="vn-wrap"><table class="vn-t"><thead><tr><th>{% translate "Item" %}</th><th>{% translate "Unit" %}</th><th class="n">{% translate "Quantity" %}</th></tr></thead><tbody>
+    {% for line in lines %}<tr><td>{{ line.product.name }}</td><td>{{ line.unit_name|default:line.product.unit.name }}</td><td class="n">{{ line.quantity|floatformat:"-3" }}</td></tr>{% endfor %}
+    </tbody></table></div>
+    {% if sale.delivered_at %}
+      <p><b>{% translate "Received by" %}:</b> {{ sale.receiver_name }} · {{ sale.delivered_at|date:"d M Y H:i" }}</p>
+      <img class="delivery-sign" src="{{ sale.delivery_signature }}" alt="{% translate "Receiver signature" %}">
+    {% elif invoice.status != "void" %}
+      <p><b>{% translate "Awaiting receiver signature" %}</b></p>
+    {% endif %}
+  </div>
+  {% if not sale.delivered_at and invoice.status != "void" %}
+  <form class="vn-box delivery-actions" method="post" id="deliveryForm">{% csrf_token %}
+    <label>{% translate "Receiver's name" %}<input name="receiver_name" maxlength="150" required></label>
+    <label for="deliveryPad">{% translate "Receiver signature (draw below)" %}</label>
+    <canvas id="deliveryPad" class="delivery-sign" width="600" height="200" aria-label="{% translate 'Signature pad' %}"></canvas>
+    <input type="hidden" name="signature" id="deliverySignature">
+    <div class="vn-top"><button type="button" class="btn btn-secondary" id="deliveryClear">{% translate "Clear signature" %}</button>
+    <button class="btn">{% translate "Confirm delivery" %}</button></div>
+    <p id="deliveryError" role="alert" hidden>{% translate "Draw a signature before confirming delivery." %}</p>
+  </form>
+  <script>
+  (function(){
+    const canvas=document.getElementById("deliveryPad"), ctx=canvas.getContext("2d");
+    let down=false, ink=false;
+    ctx.strokeStyle="#101827";ctx.lineWidth=3;ctx.lineCap="round";ctx.lineJoin="round";
+    function point(e){const r=canvas.getBoundingClientRect();return [(e.clientX-r.left)*canvas.width/r.width,(e.clientY-r.top)*canvas.height/r.height]}
+    canvas.addEventListener("pointerdown",e=>{if(down)return;down=true;canvas.setPointerCapture(e.pointerId);ctx.beginPath();ctx.moveTo(...point(e));e.preventDefault()});
+    canvas.addEventListener("pointermove",e=>{if(!down)return;ctx.lineTo(...point(e));ctx.stroke();ink=true});
+    ["pointerup","pointercancel","lostpointercapture"].forEach(n=>canvas.addEventListener(n,()=>{down=false}));
+    document.getElementById("deliveryClear").addEventListener("click",()=>{ctx.clearRect(0,0,canvas.width,canvas.height);ink=false});
+    document.getElementById("deliveryForm").addEventListener("submit",e=>{if(!ink){e.preventDefault();document.getElementById("deliveryError").hidden=false;return}document.getElementById("deliverySignature").value=canvas.toDataURL("image/png")});
+  })();
+  </script>
+  {% endif %}
+</div>
+{% endblock %}

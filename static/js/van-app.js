@@ -44,7 +44,7 @@
       var shop = shops[op.customer];
       if (!shop && op.customer) {
         var o = s.others.filter(function (x) { return String(x.id) === String(op.customer); })[0];
-        if (o) { shop = { id: o.id, name: o.name, phone: o.phone, due: "0", limit: "0", late: 0, billed: "", collected: "", prices: {}, orders: [] }; s.shops.push(shop); shops[o.id] = shop; }
+        if (o) { shop = { id: o.id, name: o.name, phone: o.phone, due: o.due || "0", limit: o.limit || "0", late: 0, billed: "", collected: "", prices: o.prices || {}, orders: [] }; s.shops.push(shop); shops[o.id] = shop; }
       }
       if (op.type === "bill") {
         var total = 0;
@@ -105,7 +105,7 @@
       store.ops = store.ops.filter(function (op) {
         var r = byId[op.id];
         if (!r) return true;
-        if (r.ok) { store.done.unshift({ text: r.message, wa: r.wa || "" }); }
+        if (r.ok) { store.done.unshift({ text: r.message, wa: r.wa || "", delivery: r.delivery || "" }); }
         else { store.failed.unshift({ op: op, text: r.message }); }
         return false;
       });
@@ -125,7 +125,7 @@
   function render() {
     var s = view(), h = [];
     var online = navigator.onLine !== false;
-    h.push('<div class="va-bar"><h2>' + esc(s.trip.name) + '</h2><span class="vn-pill ' + esc(s.trip.status) + '">' + esc(s.trip.status_label) + "</span>" +
+    h.push('<div class="va-bar"><h2>' + esc(s.trip.name) + (s.trip.vehicle ? " · " + esc(s.trip.vehicle) : "") + '</h2><span class="vn-pill ' + esc(s.trip.status) + '">' + esc(s.trip.status_label) + "</span>" +
       '<span class="va-net' + (online ? "" : " off") + '">' + (online ? T.online : T.offline) + "</span>" +
       (store.ops.length ? '<span class="va-pend">⏳ ' + store.ops.length + " " + T.waiting + "</span>" : "") +
       (store.ops.length && online ? '<button class="btn btn-secondary" data-act="sync">' + (syncing ? "…" : T.send_now) + "</button>" : "") + "</div>");
@@ -195,13 +195,13 @@
         return '<div class="va-msg bad">' + esc(f.text) + ' <button class="btn btn-secondary" data-drop="' + i + '">' + T.remove + "</button></div>";
       }).join("") + "</div>");
     }
-    var recent = store.done.filter(function (d) { return d.wa; }).map(function (d) { return { text: d.text, wa: d.wa }; });
-    s.recent.forEach(function (r) { recent.push({ text: r.no + " · " + r.shop + " · " + cur() + r.total, wa: r.wa }); });
+    var recent = store.done.filter(function (d) { return d.wa; }).map(function (d) { return { text: d.text, wa: d.wa, delivery: d.delivery }; });
+    s.recent.forEach(function (r) { recent.push({ text: r.no + " · " + r.shop + " · " + cur() + r.total, wa: r.wa, delivery: r.delivery }); });
     var seen = {};
     recent = recent.filter(function (r) { if (seen[r.wa]) return false; seen[r.wa] = 1; return true; }).slice(0, 15);
     if (recent.length) {
       h.push('<div class="va-card"><b>' + T.recent + "</b>" + recent.map(function (r) {
-        return '<div class="va-item" style="display:flex;gap:8px;align-items:center"><span style="flex:1">' + esc(r.text) + '</span><a class="btn btn-secondary" target="_blank" rel="noopener" href="' + esc(r.wa) + '">' + T.whatsapp + "</a></div>";
+        return '<div class="va-item" style="display:flex;gap:8px;align-items:center"><span style="flex:1">' + esc(r.text) + '</span><a class="btn btn-secondary" target="_blank" rel="noopener" href="' + esc(r.wa) + '">' + T.whatsapp + "</a>" + (r.delivery ? '<a class="btn btn-secondary" href="' + esc(r.delivery) + '">' + esc(T.delivery) + "</a>" : "") + "</div>";
       }).join("") + "</div>");
     }
     return h.join("");
@@ -210,7 +210,7 @@
   function shopOf(s, id) {
     return s.shops.filter(function (x) { return String(x.id) === String(id); })[0] ||
       s.others.filter(function (x) { return String(x.id) === String(id); }).map(function (o) {
-        return { id: o.id, name: o.name, phone: o.phone, due: "0", limit: "0", late: 0, prices: {}, orders: [] };
+        return { id: o.id, name: o.name, phone: o.phone, due: o.due || "0", limit: o.limit || "0", late: 0, prices: o.prices || {}, orders: [] };
       })[0];
   }
   function unitOptions(item, chosen) {
@@ -219,7 +219,10 @@
   function unitOf(item, id) { return item.units.filter(function (u) { return String(u.id) === String(id || ""); })[0] || item.units[0]; }
   function priceFor(shop, item, unitId) {
     var u = unitOf(item, unitId);
-    if (!u.id && shop.prices && shop.prices[item.id]) return shop.prices[item.id];
+    if (shop.prices && Object.prototype.hasOwnProperty.call(shop.prices, item.id)) {
+      if (!u.id) return shop.prices[item.id];
+      if (store.state.trip.produce) return m(D(shop.prices[item.id]) * D(u.factor));
+    }
     return u.price;
   }
   function head(shop) {

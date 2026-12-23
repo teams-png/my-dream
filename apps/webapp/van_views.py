@@ -7,6 +7,7 @@ from decimal import Decimal, InvalidOperation
 from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -16,7 +17,7 @@ from django.utils.translation import gettext as _
 from django.views.decorators.http import require_POST
 
 from apps.customers.models import Customer
-from apps.industry import van_sales as svc
+from apps.industry import produce, van_sales as svc
 from apps.industry.models import VanOrder, VanRoute, VanRouteStop, VanSettings, VanTrip
 from apps.inventory.models import Product, ProductPack, Warehouse
 from apps.sales import services as sales, sharing
@@ -88,7 +89,7 @@ def van_home(request):
     waiting = [r for r in routes if r.runs_on(day) and r.id not in started] if manager else []
     return render(request, "webapp/van/home.html", {
         "manager": manager, "day": day, "prev": day - timedelta(days=1), "next": day + timedelta(days=1),
-        "rows": rows, "waiting": waiting, "routes": routes, "drivers": _drivers(company),
+        "rows": rows, "waiting": waiting, "routes": routes, "drivers": _drivers(company), "produce": produce.enabled(company),
         "warehouses": _warehouses(company), "currency": company.default_currency,
     })
 
@@ -106,7 +107,9 @@ def van_trip_start(request):
         messages.error(request, _("Choose a driver."))
         return redirect("webapp:van_home")
     day = parse_date(request.POST.get("date") or "") or timezone.localdate()
-    trip = VanTrip.objects.create(company=company, route=route, driver=driver, date=day, warehouse=warehouse)
+    trip = VanTrip.objects.create(company=company, route=route, driver=driver, date=day, warehouse=warehouse,
+                                  vehicle_plate=(request.POST.get('vehicle_plate') or '').strip().upper()[:30]
+                                  if produce.enabled(company) else '')
     last = (VanTrip.objects.for_company(company).filter(route=route, status="closed").exclude(id=trip.id)
             .order_by("-date", "-id").first() if route else None)
     if last and request.POST.get("copy_load"):
@@ -153,7 +156,7 @@ def van_trip(request, trip_id):
     for row in sales_rows:
         row.credit = row.invoice.total - row.paid_now
     return render(request, "webapp/van/trip.html", {
-        "trip": trip, "manager": manager, "stock": stock, "money": svc.totals(trip),
+        "trip": trip, "manager": manager, "stock": stock, "money": svc.totals(trip), "produce": produce.enabled(company),
         "suggestion": svc.load_suggestion(trip) if manager and trip.status != "closed" else [],
         "expenses": trip.expenses.order_by("-id"), "returns": trip.returns.select_related("customer", "product").order_by("-id"),
         "orders": VanOrder.objects.for_company(company).filter(trip=trip).select_related("customer", "product", "pack"),
@@ -196,7 +199,8 @@ def van_trip_action(request, trip_id):
             _manager_only(request)
             returned = {row["product"].id: _num(request.POST.get(f"returned_{row['product'].id}"), row["left"])
                         for row in svc.stock(trip)}
-            svc.close(trip=trip, user=request.user, returned=returned, cash_handed=request.POST.get("cash_handed"))
+            reasons = {pid: request.POST.get(f"loss_{pid}") or "missing" for pid in returned} if produce.enabled(trip.company) else None
+            svc.close(trip=trip, user=request.user, returned=returned, cash_handed=request.POST.get("cash_handed"), loss_reasons=reasons)
             money = svc.totals(trip)
             if money["cash_short"] > 0:
                 messages.warning(request, _("Trip settled. Cash is short by %(amount)s.") % {"amount": f"{money['cash_short']:.2f}"})
@@ -237,13 +241,17 @@ def van_sell(request, trip_id):
     packs = {}
     for pack in ProductPack.objects.filter(product__in=products, is_active=True):
         packs.setdefault(pack.product_id, []).append(pack)
-    last = _last_prices(company, customer, products)
     today = timezone.localdate()
+    is_produce = produce.enabled(company)
+    last = {} if is_produce else _last_prices(company, customer, products)
+    general, specific = produce.price_maps(company, products, today, [customer.id]) if is_produce else ({}, {})
+    rates = {**general, **specific.get(customer.id, {})}
     items = []
     for p in sorted(products, key=lambda p: p.name):
-        price = last.get(p.id) or sales.resolve_commercial_price(company=company, customer=customer, product=p, date=today)[0]
+        current = produce.unit_prices(p, packs.get(p.id, []), rates) if is_produce else {}
+        price = current[""] if is_produce else (last.get(p.id) or sales.resolve_commercial_price(company=company, customer=customer, product=p, date=today)[0])
         units = [{"id": "", "name": p.unit.name if getattr(p, "unit", None) else _("piece"), "price": f"{price:.2f}", "factor": "1"}]
-        units += [{"id": str(k.id), "name": k.name, "price": f"{k.price:.2f}", "factor": f"{k.factor.normalize():f}"}
+        units += [{"id": str(k.id), "name": k.name, "price": f"{current[str(k.id)] if is_produce else k.price:.2f}", "factor": f"{k.factor.normalize():f}"}
                   for k in packs.get(p.id, [])]
         items.append({"product": p, "price": f"{price:.2f}", "units": units, "units_json": json.dumps(units),
                       "left": stock[p.id]["left"] if p.id in stock else None})
@@ -287,6 +295,42 @@ def van_sell(request, trip_id):
         "paid": request.POST.get("paid", "") if request.method == "POST" else "",
         "currency": company.default_currency,
     })
+
+
+@van_view
+def van_delivery_proof(request, trip_id, sale_id):
+    """Printable delivery note, and an immutable, tenant-scoped receiver acknowledgement."""
+    trip = _trip(request, trip_id)
+    if not produce.enabled(trip.company):
+        raise Http404
+    sale = get_object_or_404(trip.sales.select_related("invoice__customer"), id=sale_id)
+    if request.method == "POST":
+        try:
+            receiver = (request.POST.get("receiver_name") or "").strip()
+            if not receiver or len(receiver) > 150:
+                raise ValidationError(_("Enter the receiver's name."))
+            signature = produce.signature_png(request.POST.get("signature"))
+            with transaction.atomic():
+                locked = trip.sales.select_for_update().get(id=sale.id)
+                if locked.delivered_at:
+                    raise ValidationError(_("Delivery is already confirmed."))
+                if locked.invoice.status == "void":
+                    raise ValidationError(_("A void invoice cannot be confirmed."))
+                locked.receiver_name = receiver
+                locked.delivery_signature = signature
+                locked.delivered_at = timezone.now()
+                locked.save(update_fields=["receiver_name", "delivery_signature", "delivered_at"])
+            messages.success(request, _("Delivery confirmed."))
+            return redirect("webapp:van_delivery_proof", trip_id=trip.id, sale_id=sale.id)
+        except ValidationError as exc:
+            _error(request, exc)
+    response = render(request, "webapp/van/delivery.html", {
+        "trip": trip, "sale": sale, "invoice": sale.invoice,
+        "lines": sale.invoice.lines.select_related("product__unit"),
+        "currency": trip.company.default_currency,
+    })
+    response["Cache-Control"] = "private, no-store"
+    return response
 
 
 # ---------------------------------------------------------------- lines (routes)
@@ -393,6 +437,9 @@ def van_report(request):
         start, end = end, start
     trips = (VanTrip.objects.for_company(company).filter(date__range=(start, end))
              .select_related("route", "driver").order_by("date", "id"))
+    vehicle = (request.GET.get("vehicle") or "").strip()[:30] if produce.enabled(company) else ""
+    if vehicle:
+        trips = trips.filter(vehicle_plate__iexact=vehicle)
     keys = ("bills", "sales", "paid_cash", "paid_bank", "credit", "collected", "returns", "expenses", "expected_cash",
             "cash_short")
     drivers, grand, rows = {}, dict.fromkeys(keys, ZERO), []
@@ -409,5 +456,5 @@ def van_report(request):
             grand[k] += money[k]
     return render(request, "webapp/van/report.html", {
         "start": start, "end": end, "drivers": sorted(drivers.values(), key=lambda d: -d["sales"]), "grand": grand,
-        "rows": rows, "currency": company.default_currency,
+        "rows": rows, "currency": company.default_currency, "produce": produce.enabled(company), "vehicle": vehicle,
     })

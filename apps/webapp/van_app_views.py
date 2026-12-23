@@ -18,7 +18,7 @@ from django.utils.translation import gettext as _
 from django.views.decorators.http import require_POST
 
 from apps.customers.models import Customer
-from apps.industry import van_sales as svc
+from apps.industry import produce, van_sales as svc
 from apps.industry.models import VanOrder, VanSettings, VanSyncOp, VanTripExpense
 from apps.inventory.models import Product, ProductPack
 from apps.sales import sharing
@@ -71,11 +71,24 @@ def app_state(request, trip):
         if sale.invoice.customer_id not in seen:
             customers.append(sale.invoice.customer)
             seen.add(sale.invoice.customer_id)
+    is_produce = produce.enabled(company)
+    other_customers = list(Customer.objects.for_company(company).filter(is_active=True).exclude(id__in=seen).order_by('name')[:3000])
+    general, specific = produce.price_maps(company, products, timezone.localdate(),
+        seen | {c.id for c in other_customers}) if is_produce else ({}, {})
+    if is_produce:
+        products_by_id = {p.id: p for p in products}
+        for item in items:
+            product = products_by_id[item['id']]
+            current = produce.unit_prices(product, packs.get(product.id, []), general)
+            for unit in item['units']:
+                unit['price'] = _s(current[unit['id']])
     prices = {}
     for cid, pid, price in (SalesInvoiceLine.objects.filter(invoice__company=company, invoice__customer_id__in=seen,
                                                             product__in=products, unit_factor=1)
                             .order_by("-invoice__date", "-id").values_list("invoice__customer_id", "product_id", "unit_price")):
         prices.setdefault(cid, {}).setdefault(str(pid), _s(price))
+    if is_produce:
+        prices = {cid: {str(pid): _s(price) for pid, price in rates.items()} for cid, rates in specific.items()}
     orders = {}
     for o in VanOrder.objects.for_company(company).filter(status="open", customer_id__in=seen).select_related("product", "pack"):
         orders.setdefault(o.customer_id, []).append({"id": o.id, "product": o.product_id, "name": o.product.name,
@@ -93,14 +106,16 @@ def app_state(request, trip):
                       "limit": _s(c.credit_limit), "late": late[1] if late else 0, "late_no": late[0].invoice_number if late else "",
                       "billed": _s(billed[c.id]) if c.id in billed else "", "collected": _s(collected[c.id]) if c.id in collected else "",
                       "prices": prices.get(c.id, {}), "orders": orders.get(c.id, [])})
-    others = [{"id": c.id, "name": c.name, "phone": c.phone} for c in
-              Customer.objects.for_company(company).filter(is_active=True).exclude(id__in=seen).order_by("name")[:3000]]
+    others = [{"id": c.id, "name": c.name, "phone": c.phone,
+               **({"prices": prices.get(c.id, {}), "due": _s(balances.get(c.id)), "limit": _s(c.credit_limit)} if is_produce else {})}
+              for c in other_customers]
     money = {k: (_s(v) if isinstance(v, Decimal) else v) for k, v in svc.totals(trip).items() if v is not None}
     recent = [{"no": s.invoice.invoice_number, "shop": s.invoice.customer.name, "total": _s(s.invoice.total),
-               "wa": _bill_link(request, s.invoice)}
+               "wa": _bill_link(request, s.invoice),
+               "delivery": reverse("webapp:van_delivery_proof", args=[trip.id, s.id]) if is_produce else ""}
               for s in trip.sales.select_related("invoice__customer").order_by("-id")[:15]]
     return {"trip": {"id": trip.id, "name": trip.route.name if trip.route_id else _("Extra trip"),
-                     "date": trip.date.isoformat(), "status": trip.status, "status_label": str(trip.get_status_display())},
+                     "date": trip.date.isoformat(), "vehicle": trip.vehicle_plate, "produce": is_produce, "status": trip.status, "status_label": str(trip.get_status_display())},
             "currency": company.default_currency, "block_days": settings.block_overdue_days,
             "shops": shops, "items": items, "others": others, "money": money, "recent": recent,
             "kinds": [[k, str(v)] for k, v in VanTripExpense.KINDS], "at": timezone.now().isoformat()}
@@ -122,7 +137,7 @@ def app_text():
         "photo": _("Bill photo"), "kind": _("What for"), "open_orders": _("Open orders"),
         "online": _("Online"), "offline": _("Offline – saved on this phone"), "waiting": _("waiting to send"),
         "send_now": _("Send now"), "sent": _("Sent"), "failed": _("Not saved"), "remove": _("Remove"),
-        "whatsapp": _("WhatsApp"), "recent": _("Recent bills"), "other_shop": _("Another shop"),
+        "whatsapp": _("WhatsApp"), "delivery": _("Delivery note / signature"), "recent": _("Recent bills"), "other_shop": _("Another shop"),
         "loaded": _("Loaded"), "left": _("Left"), "no_load": _("Nothing loaded: any item can be billed."),
         "sales": _("Sales"), "credit": _("Credit given"), "old_dues": _("Old dues collected"),
         "returns": _("Goods taken back"), "expenses": _("Spent on the line"), "cash_due": _("Cash to hand over"),
@@ -204,7 +219,8 @@ def _apply(request, trip, op, uid):
                            method=op.get("method"), day=day)
         return {"message": _("Bill %(no)s for %(name)s: %(total)s.") % {"no": invoice.invoice_number, "name": customer.name,
                                                                           "total": _s(invoice.total)},
-                "invoice": invoice.invoice_number, "wa": _bill_link(request, invoice)}
+                "invoice": invoice.invoice_number, "wa": _bill_link(request, invoice),
+                "delivery": reverse("webapp:van_delivery_proof", args=[trip.id, invoice.van_sale.id]) if produce.enabled(trip.company) else ""}
     if kind == "collect":
         customer = _customer(trip, op.get("customer"))
         row = svc.collect(trip=trip, user=user, customer=customer, amount=_dec(op.get("amount")), method=op.get("method"), day=day)

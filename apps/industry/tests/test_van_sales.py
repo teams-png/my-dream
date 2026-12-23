@@ -35,10 +35,11 @@ def _login(client, user, company):
 def shop(request):
     """A carton-box wholesaler: owner, two drivers, a product in stock, a line with two shops."""
     call_command("seed_platform")
+    country = "Qatar" if request.param == "vegetable_wholesale_distribution" else "India"
     owner, company = create_trial_account(data={
-        "business_name": "Box Supply", "business_type": request.param, "country": "India",
+        "business_name": "Box Supply", "business_type": request.param, "country": country,
         "full_name": "Owner One", "email": "owner@box.test", "password": "Box-Pass-2026!",
-        "plan": plans_for("India", request.param).last()})
+        "plan": plans_for(country, request.param).last()})
     staff = Role.objects.get(company=company, name="Staff")
     drivers = []
     for n in (1, 2):
@@ -307,3 +308,82 @@ def test_vegetable_van_fractional_kg_credit_sale(client, shop):
     assert invoice.total == Decimal("13.75") and invoice.amount_paid == Decimal("5.00")
     assert invoice.lines.get().quantity == Decimal("2.750")
     assert tomato.current_stock(shop["warehouse"]) == Decimal("47.250")
+
+
+def test_produce_current_customer_and_market_prices(client, shop):
+    from datetime import timedelta
+    from apps.sales.models import PriceList, PriceListItem
+    company, box, a, b = shop["company"], shop["box"], shop["a"], shop["b"]
+    if company.business_type.code != "vegetable_wholesale_distribution":
+        pytest.skip("Produce-only pricing")
+    today = timezone.localdate()
+    sales.create_invoice(company=company, user=shop["owner"], customer=a, date=today - timedelta(days=1),
+                         lines=[{"product": box, "quantity": Decimal("1"), "unit_price": Decimal("5")}],
+                         warehouse=shop["warehouse"])
+    pack = ProductPack.objects.create(company=company, product=box, name="Crate", factor=Decimal("10"))
+    for name, customer, price in [("Daily market", None, "6.25"), ("Shop A today", a, "4.75")]:
+        price_list = PriceList.objects.create(company=company, name=name, customer=customer,
+                                               start_date=today, end_date=today)
+        PriceListItem.objects.create(price_list=price_list, product=box, unit_price=Decimal(price))
+    trip = _trip(shop)
+    _login(client, shop["drivers"][0], company)
+    page = client.get(reverse("webapp:van_sell", args=[trip.id]), {"customer": a.id})
+    item = next(i for i in page.context["items"] if i["product"] == box)
+    assert item["price"] == "4.75"
+    assert next(u for u in item["units"] if u["id"] == str(pack.id))["price"] == "47.50"
+    state = client.get(reverse("webapp:van_app", args=[trip.id])).context["state"]
+    assert next(i for i in state["items"] if i["id"] == box.id)["units"][0]["price"] == "6.25"
+    assert next(s for s in state["shops"] if s["id"] == a.id)["prices"][str(box.id)] == "4.75"
+    assert str(box.id) not in next(s for s in state["shops"] if s["id"] == b.id)["prices"]
+    assert next(i for i in state["items"] if i["id"] == box.id)["units"][1]["price"] == "62.50"
+
+
+def test_produce_delivery_signature_and_vehicle_filter(client, shop):
+    import base64
+    from io import BytesIO
+    from PIL import Image, ImageDraw
+    company, box, a = shop["company"], shop["box"], shop["a"]
+    if company.business_type.code != "vegetable_wholesale_distribution":
+        pytest.skip("Produce-only delivery")
+    _login(client, shop["owner"], company)
+    client.post(reverse("webapp:van_trip_start"), {"route": shop["route"].id, "vehicle_plate": "qa 12345"})
+    trip = VanTrip.objects.get(company=company, route=shop["route"])
+    assert trip.vehicle_plate == "QA 12345"
+    assert client.get(reverse("webapp:van_report"), {"vehicle": "QA 12345"}).context["rows"][0]["trip"] == trip
+    assert not client.get(reverse("webapp:van_report"), {"vehicle": "QA 99999"}).context["rows"]
+    invoice = svc.sell(trip=trip, user=shop["owner"], customer=a,
+                       lines=[{"product": box, "quantity": Decimal("1"), "unit_price": Decimal("5")}])
+    sale = invoice.van_sale
+    url = reverse("webapp:van_delivery_proof", args=[trip.id, sale.id])
+    _login(client, shop["drivers"][1], company)
+    assert client.get(url).status_code == 404
+    _login(client, shop["drivers"][0], company)
+    assert client.get(url).status_code == 200
+    client.post(url, {"receiver_name": "Shop A", "signature": "not a signature"})
+    sale.refresh_from_db()
+    assert sale.delivered_at is None
+    image = Image.new("RGBA", (200, 80))
+    ImageDraw.Draw(image).line((10, 10, 100, 40), fill="black", width=4)
+    buf = BytesIO()
+    image.save(buf, format="PNG")
+    signature = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    response = client.post(url, {"receiver_name": "Shop A receiver", "signature": signature})
+    assert response.status_code == 302
+    sale.refresh_from_db()
+    assert sale.receiver_name == "Shop A receiver" and sale.delivered_at
+    assert sale.delivery_signature.startswith("data:image/png;base64,")
+    client.post(url, {"receiver_name": "Changed", "signature": signature})
+    sale.refresh_from_db()
+    assert sale.receiver_name == "Shop A receiver"
+    assert client.get(url)["Cache-Control"] == "private, no-store"
+
+
+def test_produce_spoilage_settlement(shop):
+    company, box = shop["company"], shop["box"]
+    if company.business_type.code != "vegetable_wholesale_distribution":
+        pytest.skip("Produce-only loss classification")
+    trip = _trip(shop)
+    svc.close(trip=trip, user=shop["owner"], returned={box.id: Decimal("47.5")},
+              cash_handed="0", loss_reasons={box.id: "spoilage"})
+    assert trip.loads.get().loss_reason == "spoilage"
+    assert box.current_stock(shop["warehouse"]) == Decimal("97.5")

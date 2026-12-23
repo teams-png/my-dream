@@ -369,6 +369,7 @@ FAMILY_KITS = {
 RETAIL_FAMILY = {
     "supermarket": "grocery", "grocery_store": "grocery", "general_retail": "grocery", "retail_shop": "grocery",
     "wholesale_business": "trading_company", "import_export": "trading_company", "ecommerce_store": "clothing_store",
+    "vegetable_wholesale_distribution": "fruits_vegetables_shop",
 }
 
 # ------------------------------------------------------------------ service businesses with their own screens

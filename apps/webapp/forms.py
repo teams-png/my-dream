@@ -245,6 +245,8 @@ class BusinessProductForm(ProductForm):
         "tyre_battery_shop": ("model_number", "compatible_models", "dimensions", "warranty_months", "production_date"),
         "fish_meat_shop": ("product_type", "weight_grams", "expiry_date", "country_of_origin"),
         "fruits_vegetables_shop": ("product_type", "quality_standard", "expiry_date", "country_of_origin"),
+        "vegetable_wholesale_distribution": ("product_type", "quality_standard", "expiry_date", "country_of_origin",
+                                             "supplier_code", "minimum_order_quantity", "carton_reference", "lead_time_days"),
         "ecommerce_store": ("marketplace_sku", "dimensions", "weight_grams", "country_of_origin"),
         "mobile_accessories_shop": ("model_number", "compatible_models", "warranty_months", "technical_specs"),
         "uniform_shop": ("size_range", "material_spec", "design_reference", "organization_name"),

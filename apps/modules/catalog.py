@@ -26,6 +26,7 @@ RETAIL_TYPES = {
     "electrical_plumbing_store": "Electrical & Plumbing Store",
     "building_materials_store": "Building Materials Store", "tyre_battery_shop": "Tyre & Battery Shop",
     "fish_meat_shop": "Fish / Meat Shop", "fruits_vegetables_shop": "Fruits & Vegetables Shop",
+    "vegetable_wholesale_distribution": "Vegetable Wholesale & Distribution",
     "ecommerce_store": "E-commerce / Online Store", "mobile_accessories_shop": "Mobile Accessories Shop",
     "uniform_shop": "Uniform Shop", "kitchenware_store": "Kitchenware / Household Store",
     "musical_instruments_store": "Musical Instruments Shop",
@@ -121,7 +122,7 @@ BUSINESS_CATEGORIES = [
     (_l("IT & software"), ["it_services", "software_company", "web_development"]),
     (_l("Trading, industry & logistics"), [
         "trading_company", "wholesale_business", "import_export", "manufacturing", "industrial_services",
-        "agricultural_supplies_store", "logistics_transport", "courier_delivery"]),
+        "agricultural_supplies_store", "vegetable_wholesale_distribution", "logistics_transport", "courier_delivery"]),
 ]
 CATEGORY_OF = {code: label for label, codes in BUSINESS_CATEGORIES for code in codes}
 CATEGORY_ORDER = {code: i for i, (_label, codes) in enumerate(BUSINESS_CATEGORIES) for code in codes}
@@ -177,7 +178,7 @@ INDUSTRY_FEATURES = {
     "bookings": {"hotel_apartment", "car_rental", "equipment_rental", "wedding_party_hall", "coworking_space"},
     # products sold by weight (kg) and weighing-scale barcodes at the POS
     "weighed": {"supermarket", "grocery_store", "fish_meat_shop", "fruits_vegetables_shop", "bakery",
-                "agricultural_supplies_store"},
+                "agricultural_supplies_store", "vegetable_wholesale_distribution"},
     # students, courses, monthly fees and attendance
     "education": {"school_training_institute", "tuition_center", "nursery_daycare", "driving_school"},
     # properties, units, tenancy contracts and monthly rent
@@ -204,7 +205,8 @@ INDUSTRY_FEATURES = {
     "manpower": {"recruitment_agency", "security_services", "cleaning_company", "maintenance_company",
                  "landscaping_company", "facility_management"},
     # van sales: drivers take stock out on daily lines, bill shops (cash or credit), collect dues, settle each evening
-    "van_sales": {"wholesale_business", "trading_company", "manufacturing", "import_export", "bakery"},
+    "van_sales": {"wholesale_business", "trading_company", "manufacturing", "import_export", "bakery",
+                  "vegetable_wholesale_distribution"},
     # yearly maintenance / service contracts (AMC) with visits planned by themselves and contract billing
     "contracts": {"ac_maintenance", "pest_control", "home_services", "repair_services", "cleaning_equipment_service",
                   "electronics_repair", "computer_repair", "computer_shop", "security_services", "cleaning_company",

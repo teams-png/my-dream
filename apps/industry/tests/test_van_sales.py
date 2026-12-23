@@ -31,14 +31,14 @@ def _login(client, user, company):
     return client
 
 
-@pytest.fixture
-def shop():
+@pytest.fixture(params=["wholesale_business", "vegetable_wholesale_distribution"])
+def shop(request):
     """A carton-box wholesaler: owner, two drivers, a product in stock, a line with two shops."""
     call_command("seed_platform")
     owner, company = create_trial_account(data={
-        "business_name": "Box Supply", "business_type": "wholesale_business", "country": "India",
+        "business_name": "Box Supply", "business_type": request.param, "country": "India",
         "full_name": "Owner One", "email": "owner@box.test", "password": "Box-Pass-2026!",
-        "plan": plans_for("India", "wholesale_business").last()})
+        "plan": plans_for("India", request.param).last()})
     staff = Role.objects.get(company=company, name="Staff")
     drivers = []
     for n in (1, 2):
@@ -280,3 +280,30 @@ def test_owner_gets_a_summary_when_a_trip_is_settled(client, shop, django_captur
     _login(client, shop["owner"], company)
     page = client.get(reverse("webapp:van_trip", args=[trip.id]))
     assert page.context["owner_whatsapp"].startswith("https://wa.me/")
+
+
+def test_vegetable_van_fractional_kg_credit_sale(client, shop):
+    if shop["company"].business_type.code != "vegetable_wholesale_distribution":
+        pytest.skip("Applies to the new vegetable wholesale type")
+    company = shop["company"]
+    _login(client, shop["owner"], company)
+    assert client.get(reverse("webapp:scale_settings")).status_code == 200
+    assert client.get(reverse("webapp:van_home")).status_code == 200
+    unit, _ = Unit.objects.get_or_create(company=company, name="kg")
+    tomato = Product.objects.create(company=company, sku="TOMATO", name="Tomato", unit=unit,
+                                    cost_price=Decimal("3.00"), selling_price=Decimal("5.00"),
+                                    attributes={"sold_by_weight": True})
+    record_stock_movement(company=company, product=tomato, warehouse=shop["warehouse"],
+                          quantity=Decimal("50"), reason="purchase")
+    trip = VanTrip.objects.create(company=company, route=shop["route"], driver=shop["drivers"][0],
+                                  date=timezone.localdate(), warehouse=shop["warehouse"])
+    trip.loads.create(product=tomato, loaded=Decimal("10"))
+    _login(client, shop["drivers"][0], company)
+    r = client.post(reverse("webapp:van_sell", args=[trip.id]), {
+        "customer": shop["a"].id, f"qty_{tomato.id}": "2.750",
+        f"price_{tomato.id}": "5.00", "paid": "5.00", "method": "cash"})
+    assert r.status_code == 302
+    invoice = SalesInvoice.objects.get(company=company, customer=shop["a"])
+    assert invoice.total == Decimal("13.75") and invoice.amount_paid == Decimal("5.00")
+    assert invoice.lines.get().quantity == Decimal("2.750")
+    assert tomato.current_stock(shop["warehouse"]) == Decimal("47.250")

@@ -47,7 +47,7 @@ def test_expanded_catalogue_contains_every_requested_business_family():
         "diagnostic_laboratory", "fuel_station", "footwear_store", "baby_products_store",
         "toys_gift_shop", "home_appliances_store", "electrical_plumbing_store",
         "building_materials_store", "tyre_battery_shop", "fish_meat_shop",
-        "fruits_vegetables_shop", "ecommerce_store", "mobile_accessories_shop", "uniform_shop",
+        "fruits_vegetables_shop", "vegetable_wholesale_distribution", "ecommerce_store", "mobile_accessories_shop", "uniform_shop",
         "kitchenware_store", "musical_instruments_store", "agricultural_supplies_store", "law_firm",
         "insurance_brokerage", "pest_control", "moving_packing", "interior_design",
         "ac_maintenance", "electronics_repair", "computer_repair", "home_nursing",
@@ -55,7 +55,7 @@ def test_expanded_catalogue_contains_every_requested_business_family():
         "facility_management", "wedding_party_hall", "coworking_space",
     }
     assert expected <= set(BUSINESS_TYPE_MAP)
-    assert len(BUSINESS_TYPE_MAP) == 108
+    assert len(BUSINESS_TYPE_MAP) == 109
     assert business_group("restaurant") == "restaurant"
     assert business_group("car_rental") == "service"
     assert business_group("property_management") == "project"
@@ -169,3 +169,34 @@ def test_signup_landing_and_admin_show_types_by_category(client, django_user_mod
     client.force_login(admin)
     listing = client.get("/platform/setup/business-types/")
     assert listing.status_code == 200 and b"Cars &amp; vehicles" in listing.content
+
+
+def test_vegetable_wholesale_has_combined_workflow(tenant_a):
+    from apps.modules.catalog import business_features, business_category
+    from apps.inventory.models import Unit
+    call_command("seed_platform")
+    code = "vegetable_wholesale_distribution"
+    assert business_group(code) == "retail"
+    assert business_features(code) == {"weighed", "van_sales"}
+    assert str(business_category(code)) == "Trading, industry & logistics"
+    assert "weighed" not in business_features("wholesale_business")
+    assert "van_sales" not in business_features("fruits_vegetables_shop")
+    tenant_a.business_type = BusinessType.objects.get(code=code)
+    tenant_a.save(update_fields=["business_type"])
+    unit, _ = Unit.objects.get_or_create(company=tenant_a, name="kg")
+    form = BusinessProductForm({
+        "sku": "TOMATO-KG", "name": "Tomato", "unit": unit.id,
+        "cost_price": "3.00", "selling_price": "5.00", "reorder_level": "10",
+        "sold_by_weight": "on", "scale_code": "00721", "wholesale_price": "4.50",
+        "carton_quantity": "10", "quality_standard": "Grade A", "country_of_origin": "Qatar",
+        "supplier_code": "FARM-1", "minimum_order_quantity": "2.5", "expiry_date": "2027-01-05",
+    }, company=tenant_a)
+    assert form.is_valid(), form.errors
+    product = form.save(commit=False)
+    product.company = tenant_a
+    product.save()
+    attrs = product.attributes
+    assert attrs["sold_by_weight"] is True and attrs["scale_code"] == "721"
+    assert attrs["wholesale_price"] == "4.50"
+    assert attrs["minimum_order_quantity"] == "2.5"
+    assert attrs["supplier_code"] == "FARM-1" and attrs["expiry_date"] == "2027-01-05"
